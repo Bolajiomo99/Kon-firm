@@ -188,7 +188,7 @@ Sign in with the `KONFIRM_ADMIN_PHONE` / `KONFIRM_ADMIN_PASSWORD` you set. Any p
 go test ./...        # database tests skip automatically without DATABASE_URL
 ```
 
-**30 test functions.** The ones that matter:
+**42 test functions.** The ones that matter:
 
 - **`TestVerifySignature_MatchesIndependentImplementation`** — pins our HMAC against a vector generated in Python's crypto library. If our signature construction drifts from the standard, this fails locally instead of silently rejecting every webhook in production.
 - **`TestParseWebhook_RealMonnifyPayload`** — Monnify's documented payload verbatim, `"17/11/2021 3:48:10 PM"` timestamp included. This is the regression test for the 400s above.
@@ -231,6 +231,32 @@ Send it **twice**: the first returns `{"status":"processed"}`, the second `{"sta
 ---
 
 ## Architecture
+
+```mermaid
+flowchart LR
+  Shopper["Shopper<br/>storefront"] --> Server
+  Counter["Shop counter<br/>POS with barcode camera"] --> Server
+  Owner["Merchant<br/>admin dashboard"] --> Server
+  subgraph Server["One Go binary · frontend embedded"]
+    API["api<br/>handlers, sessions, SSE stream"]
+    Store["store<br/>orders, pricing, VAT,<br/>idempotency ledger"]
+    MClient["monnify<br/>init, verify, refund,<br/>webhook signature"]
+    Events["events<br/>in-process pub/sub"]
+    API --> Store
+    API --> MClient
+    Store --> Events
+  end
+  Store --> DB[("PostgreSQL")]
+  MClient -- "init payment · verify · refund" --> Monnify["Monnify API"]
+  Monnify -- "signed webhook" --> API
+  Events -- "live update" --> Counter
+  Events -- "live update" --> Owner
+  API -- "receipt" --> Mail["SMTP email"]
+```
+
+Only two things can mark an order paid: a webhook whose HMAC-SHA512 signature checks out, or a direct
+verification call to Monnify when the webhook fails. The ledger write is idempotent, so a replayed webhook
+never credits an order twice.
 
 ```
 Kon-firm/
